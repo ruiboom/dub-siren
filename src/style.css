@@ -29,6 +29,12 @@ body {
   place-items: center;
   padding: 28px;
   -webkit-font-smoothing: antialiased;
+  /* It's an instrument, not a document — no text is meant to be selected, and
+     on iOS selection/callout on press-and-hold steals taps from buttons. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #app {
