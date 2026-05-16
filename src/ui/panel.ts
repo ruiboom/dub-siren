@@ -44,18 +44,7 @@ export function buildPanel(engine: AudioEngine): HTMLElement {
     return k.el;
   };
 
-  // Engine boots on the very first gesture, before any control handler runs.
   const lamp = document.createElement("span");
-  root.addEventListener(
-    "pointerdown",
-    () => {
-      void engine.start().then(() => {
-        lamp.classList.add("is-on");
-        status.textContent = "ON";
-      });
-    },
-    { capture: true, once: true },
-  );
 
   // --- header ---
   const header = document.createElement("header");
@@ -74,6 +63,25 @@ export function buildPanel(engine: AudioEngine): HTMLElement {
   power.append(lamp, status);
 
   header.append(brand, power);
+
+  // --- power bootstrap ---
+  // The lamp tracks the AudioContext's REAL state (iOS suspends/interrupts it
+  // on lock, calls, the Ring switch). We listen for several gesture types and
+  // keep listening — a single `once` pointerdown locks iOS users out if the
+  // first attempt doesn't reach "running"; any later gesture also auto-resumes
+  // after an interruption.
+  const reflectPower = (running: boolean): void => {
+    lamp.classList.toggle("is-on", running);
+    status.textContent = running ? "ON" : "OFF";
+  };
+  engine.onStateChange(reflectPower);
+  const POWER_GESTURES = ["pointerdown", "touchend", "mousedown", "keydown"] as const;
+  const tryPowerOn = (): void => {
+    void engine.start();
+  };
+  for (const g of POWER_GESTURES) {
+    window.addEventListener(g, tryPowerOn, { capture: true });
+  }
 
   // --- siren section ---
   const siren = section("SIREN");

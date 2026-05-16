@@ -24,6 +24,7 @@ export class AudioEngine {
   private waveform: Waveform = DEFAULT_WAVEFORM;
   private lfoShape: LfoShape = DEFAULT_LFO_SHAPE;
   private gateOn = false;
+  private stateListener: ((running: boolean) => void) | null = null;
 
   constructor() {
     this.store = {} as Record<ParamId, number>;
@@ -36,10 +37,24 @@ export class AudioEngine {
     return this.ctx !== null;
   }
 
+  /** True only when the AudioContext is actually producing sound. */
+  get running(): boolean {
+    return this.ctx?.state === "running";
+  }
+
+  /** Subscribe to power state. Fires on every change (incl. iOS interruptions). */
+  onStateChange(fn: (running: boolean) => void): void {
+    this.stateListener = fn;
+  }
+
   /** Build + start the graph. Safe to call repeatedly; resumes if suspended. */
   async start(): Promise<void> {
     if (!this.ctx) {
-      const ctx = new AudioContext({ latencyHint: "interactive" });
+      // iOS before 16.4 exposes only webkitAudioContext.
+      const Ctor: typeof AudioContext =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new Ctor({ latencyHint: "interactive" });
       const siren = new Siren(ctx);
       const delay = new TapeDelay(ctx);
       const master = new GainNode(ctx, { gain: this.store.masterOutput });
@@ -63,6 +78,10 @@ export class AudioEngine {
       this.delay = delay;
       this.master = master;
 
+      // Reflect real state: iOS suspends/interrupts the context on lock, calls,
+      // the Ring switch, etc., then resumes on the next gesture.
+      ctx.onstatechange = () => this.stateListener?.(ctx.state === "running");
+
       // Flush every buffered parameter + selector into the live graph.
       for (const id of Object.keys(this.store) as ParamId[]) {
         this.apply(id, this.store[id]);
@@ -71,9 +90,16 @@ export class AudioEngine {
       siren.setLfoShape(this.lfoShape);
       if (this.gateOn) siren.trigger(true);
     }
-    if (this.ctx.state === "suspended") {
-      await this.ctx.resume();
+    // Not only "suspended" — iOS also uses "interrupted". resume() can reject
+    // when not called from inside a gesture; swallow so the caller can retry.
+    if (this.ctx.state !== "running") {
+      try {
+        await this.ctx.resume();
+      } catch {
+        /* retried on the next user gesture */
+      }
     }
+    this.stateListener?.(this.ctx.state === "running");
   }
 
   setParam(id: ParamId, value: number): void {
